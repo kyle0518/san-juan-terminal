@@ -40,6 +40,28 @@ static const int32_t initial_deck[DECK_SIZE] = {
     PALACE,28
 };
 
+void deck_inventory(int counts[CARD_TYPES])
+{
+    memset(counts, 0, CARD_TYPES * sizeof(*counts));
+    for (int i = 0; i < DECK_SIZE; i++) counts[initial_deck[i]]++;
+}
+
+// Rollouts must never advance the live deck's rand() stream.
+void sample_shuffle(int32_t *cards, int count, uint32_t *state)
+{
+    uint32_t x = *state ? *state : 1;
+    for (int i = count - 1; i > 0; i--) {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        int j = (int)(((uint64_t)x * (i + 1)) >> 32);
+        int32_t saved = cards[i];
+        cards[i] = cards[j];
+        cards[j] = saved;
+    }
+    *state = x;
+}
+
 static int valid_card(int id)
 {
     return id >= 0 && id < CARD_TYPES;
@@ -67,7 +89,10 @@ int draw_card(Supply *supply)
             supply->cards[supply->size++] = node->data;
         }
         delAllNode(&supply->discard);
-        shuffle(supply->cards, supply->size, 0);
+        if (supply->simulation_rng)
+            sample_shuffle(supply->cards, supply->size, &supply->simulation_rng);
+        else
+            shuffle(supply->cards, supply->size, 0);
     }
     return supply->cards[supply->next++];
 }
@@ -107,7 +132,7 @@ void move_all(sList *from, sList *to)
 
 void init_table(Table *table, game_setting settings)
 {
-    *table = (Table){.settings = settings, .round = 1};
+    *table = (Table){.settings = settings, .round = 1, .role = -1};
     Supply *supply = &table->supply;
     memcpy(supply->cards, initial_deck, sizeof(initial_deck));
     supply->size = DECK_SIZE;
@@ -165,10 +190,38 @@ int building_cost(const Player *p, int building, int bonus, int replacement)
     int due = cost[building] - bonus;
     due -= p->ability[building < TOWER ? SMITHY : QUARRY] != 0;
     if (replacement >= 0) {
-        if (!p->ability[CRANE]) return -1;
+        if (!p->ability[CRANE] || p->buildings[replacement] == CRANE) return -1;
         due -= cost[p->buildings[replacement]];
     }
     return due < 0 ? 0 : due;
+}
+
+int can_afford(const Player *p, int id, int bonus, int replace)
+{
+    int due = building_cost(p, id, bonus, replace);
+    int goods = p->ability[BLACK_MARKET] ? goods_count(p) : 0;
+    if (goods > 2) goods = 2;
+    return due >= 0 && due <= p->hand.size - 1 + goods;
+}
+
+int eligible_good(const Player *p, int slot, roles role)
+{
+    if (slot < 0 || slot >= p->built || p->buildings[slot] > SILVER_SMELTER) return 0;
+    return (role == PRODUCER && p->goods[slot] < 0) ||
+           (role == TRADER && p->goods[slot] >= 0);
+}
+
+int finished(const Table *table)
+{
+    for (int i = 0; i < table->settings.players; i++)
+        if (table->player[i].built == MAX_BUILDINGS) return 1;
+    return 0;
+}
+
+int library_available(const Table *table)
+{
+    return table->player[table->leader].ability[LIBRARY] &&
+           !table->library_used[table->leader];
 }
 
 static void discard_good(Player *p, Supply *supply, int slot)
@@ -256,16 +309,14 @@ int plan_cpu_build(const Player *p, int bonus, int difficulty, BuildPlan *plan)
 
 int make_good(Player *p, Supply *supply, int index)
 {
-    if (index < 0 || index >= p->built || p->goods[index] >= 0 ||
-        p->buildings[index] > SILVER_SMELTER) return 0;
+    if (!eligible_good(p, index, PRODUCER)) return 0;
     p->goods[index] = draw_card(supply);
     return p->goods[index] >= 0;
 }
 
 int sell_good(Player *p, Supply *supply, int index, int market)
 {
-    if (market < 0 || market >= 5 || index < 0 || index >= p->built ||
-        p->goods[index] < 0 || p->buildings[index] > SILVER_SMELTER) return 0;
+    if (market < 0 || market >= 5 || !eligible_good(p, index, TRADER)) return 0;
     int price = prices[market][p->buildings[index]];
     discard_good(p, supply, index);
     deal(supply, &p->hand, price);
@@ -290,6 +341,33 @@ int mine_succeeds(const sList *drawn)
         seen |= bit;
     }
     return 1;
+}
+
+static Score calculate_score(const int32_t *buildings, const int8_t *ability, int chapel)
+{
+    Score s = {.chapel = chapel};
+    for (int i = 0; i < MAX_BUILDINGS && buildings[i] >= 0; i++) {
+        int id = buildings[i];
+        s.printed += points[id];
+        if (ability[GUILD_HALL] && id <= SILVER_SMELTER) s.guild += 2;
+        if (ability[CITY_HALL] && id >= TOWER) s.city++;
+    }
+    int monuments = ability[STATUE] + ability[VICTORY_COLUMN] + ability[HERO];
+    if (ability[TRIUMPHAL_ARCH] && monuments) s.arch = 2 + 2 * monuments;
+    s.total = s.printed + s.chapel + s.guild + s.city + s.arch;
+    if (ability[PALACE]) s.palace = s.total / 4;
+    s.total += s.palace;
+    return s;
+}
+
+Score score_breakdown(const Player *p)
+{
+    return calculate_score(p->buildings, p->ability, p->chapel);
+}
+
+uint32_t count_points(const int32_t *construction, const int8_t *ability, int32_t chapel)
+{
+    return (uint32_t)calculate_score(construction, ability, chapel).total;
 }
 
 unsigned winner_mask(const Table *table)
@@ -329,8 +407,8 @@ int table_is_valid(const Table *table)
 {
     const Supply *s = &table->supply;
     if (s->next < 0 || s->next > s->size || s->size > DECK_SIZE) return 0;
-    int remaining[CARD_TYPES] = {0};
-    for (int i = 0; i < DECK_SIZE; i++) remaining[initial_deck[i]]++;
+    int remaining[CARD_TYPES];
+    deck_inventory(remaining);
     for (int i = s->next; i < s->size; i++) {
         if (!valid_card(s->cards[i])) return 0;
         remaining[s->cards[i]]--;

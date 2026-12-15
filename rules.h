@@ -8,6 +8,7 @@ typedef struct {
     int32_t cards[DECK_SIZE];
     int32_t size, next;
     sList discard;
+    uint32_t simulation_rng; // nonzero only inside an independent sampled world
 } Supply;
 
 typedef struct {
@@ -23,6 +24,8 @@ typedef struct {
     Supply supply;
     int available[5];
     int governor, leader, market, round;
+    int step, role, leader_bonus;
+    int library_used[MAX_PLAYERS];
 } Table;
 
 // Plan the entire payment before moving a card. -1 means no replacement.
@@ -35,6 +38,17 @@ typedef struct {
 extern const uint8_t cost[CARD_TYPES];
 extern const uint8_t points[CARD_TYPES];
 extern const uint8_t prices[5][5];
+typedef struct {
+    int printed, chapel, guild, city, arch, palace, total;
+} Score;
+
+Score score_breakdown(const Player *player);
+void deck_inventory(int counts[CARD_TYPES]);
+void sample_shuffle(int32_t *cards, int count, uint32_t *state);
+int can_afford(const Player *p, int id, int bonus, int replace);
+int eligible_good(const Player *p, int slot, roles role);
+int finished(const Table *table);
+int library_available(const Table *table);
 void init_table(Table *table, game_setting settings);
 void free_table(Table *table);
 int draw_card(Supply *supply);
@@ -55,8 +69,3 @@ int phase_reward(const Player *p, roles role, int count);
 int mine_succeeds(const sList *drawn);
 unsigned winner_mask(const Table *table);
 int table_is_valid(const Table *table);
-
-void show_table(Table *table);
-int choose_number(int min, int max);
-int choose_human_build(Table *table, int bonus, BuildPlan *plan);
-void end_game(Table *table);

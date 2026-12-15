@@ -35,14 +35,14 @@ def verify_scores(text, players):
     assert "Winner(s): " + " ".join(winners) + "\n" in text, (winners, text[-500:])
 
 
-def play(players, seed, escape=False):
+def play(players, seed, escape=False, difficulty="normal"):
     """Make ordinary choices from prompts; no in-process control or game hooks."""
-    proc = Popen([GAME, "--play", "--seed", str(seed), "--players", str(players)],
+    proc = Popen([GAME, "--play", "--seed", str(seed), "--players", str(players),
+                  "--difficulty", difficulty, "--rollouts", "3"],
                  stdout=PIPE, stdin=PIPE, stderr=PIPE)
     transcript = ""
     events = 0
     roles = []
-    hand = []
     tried = False
     deadline = monotonic() + 15
     try:
@@ -67,12 +67,12 @@ def play(players, seed, escape=False):
                 preferred = str(len(roles) % 5 + 1)
                 key = preferred if preferred in choices else choices[0]
                 roles.append(key)
-            elif prompt.startswith(("Do you want to choose", "Cost after discounts:")):
+            elif prompt.startswith(("Do you want to choose", "Cost after discounts:", "Library:")):
                 key = "y"
             elif prompt.startswith("Please select a card to build"):
-                hand = re.findall(r"\(([\da-z])\)\[.+?\{(\d+)\}\]", lines[-2])
-                options = [(int(price), index) for index, price in hand if int(price) < len(hand)]
-                key = min(options)[1] if options and not tried else "0"
+                options = re.findall(r"\(([\da-z])\)=(\d+)", lines[-2])
+                assert options, transcript[-800:]
+                key = min(options, key=lambda pair: int(pair[1]))[0] if not tried else "0"
                 tried = True
             elif prompt.startswith(("Please choose one card to discard", "You need to select one",
                                     "Pay ")):
@@ -96,7 +96,8 @@ def play(players, seed, escape=False):
             assert "This round ends." in transcript and "Winner(s)" not in transcript
         else:
             verify_scores(transcript, players)
-            assert "You: Built a building." in transcript
+            assert int(re.search(r"Player 1: buildings=(\d+)", transcript)[1]) > 1
+            assert "SCORE BREAKDOWN" in transcript
         return set(roles)
     finally:
         if proc.poll() is None:
@@ -149,13 +150,57 @@ def check_trace():
     assert trace == invoke("--demo", "--trace", "--players", 2, "--seed", 42)
 
 
+def check_shortcuts_and_payment():
+    args = ("--play", "--players", 2)
+    output = invoke(*args, keys="?/1@11!=:99\nQnQy")
+    for expected in ("HOW TO PLAY", "printed cost", "Produces indigo.", "RECENT ACTIONS",
+                     "SCORE BREAKDOWN", "Invalid choice", "Leave this game"):
+        assert expected in output, (expected, output[-500:])
+    assert "Winner(s):" not in output
+    # Pick a legal two-card payment using only what this platform's deal prints.
+    for seed in range(32):
+        preview = invoke(*args, "--seed", seed, keys="11y")
+        choices = re.findall(r"\((\d)\)=([23])", preview)
+        if choices:
+            break
+    assert choices
+    choice = choices[0][0]
+    cancelled = invoke(*args, "--seed", seed, keys="11y" + choice + "y10")
+    assert "Pay " in cancelled and cancelled.count("Buildable (key") == 2
+    hands = re.findall(r"HAND  \{printed cost\}\n((?:\(.*\n)+)", cancelled)
+    assert len(hands) >= 2 and hands[-1] == hands[-2]
+    assert "Winner(s):" not in cancelled
+
+
+def check_expert():
+    for n in (2, 3, 4):
+        args = ("--demo", "--players", n, "--seed", 23, "--rollouts", 3,
+                "--expert-seat", n, "--difficulty", "tactical")
+        plain = invoke(*args)
+        assert plain == invoke(*args)
+        verify_scores(plain, n)
+        stats = invoke(*args, "--ai-stats")
+        assert re.sub(r"^Search .*\n", "", stats, flags=re.M) == plain
+        decisions = re.findall(r"Search P(\d+) (\w+) candidates=(\d+) rollouts=(\d+)", stats)
+        assert {d[1] for d in decisions} == {"role", "build"}
+        for seat, _, choices, sims in decisions:
+            assert int(seat) == n
+            assert int(sims) == (3 * int(choices) if int(choices) > 1 else 0)
+        verify_scores(invoke("--demo", "--players", n, "--seed", 123,
+                             "--difficulty", "expert", "--rollouts", "2"), n)
+
+
 def main():
     check_tty()
     check_trace()
+    check_shortcuts_and_payment()
+    check_expert()
     assert "--demo" in invoke("--help")
     for args in (("--players", 1), ("--players", 5), ("--seed", -1),
                  ("--seed", "4294967296"), ("--difficulty", "unknown"),
-                 ("--demo", "--play"), ("--trace",), ("--players",), ("--unknown",)):
+                 ("--demo", "--play"), ("--trace",), ("--rollouts", 0), ("--rollouts", 65),
+                 ("--demo", "--players", 2, "--expert-seat", 3), ("--expert-seat", 1),
+                 ("--demo", "--difficulty", "expert", "--expert-seat", 2), ("--ai-stats",), ("--players",), ("--unknown",)):
         invoke(*args, expected=2)
     assert "Options" in invoke(keys="0")
     assert "minimum number of players is 2" in invoke(keys="233300")
@@ -177,8 +222,9 @@ def main():
     for players in (2, 3, 4):
         seen.update(play(players, 42))
     play(2, 7, escape=True)
+    play(3, 71, difficulty="expert")
     assert seen == set("12345"), seen
-    print(f"{matches} seeded CPU matches, 3 complete human-seat games, menu/EOF/Esc and invalid input: OK")
+    print(f"{matches} legacy CPU matches, Expert budget/rotation, 4 full human-seat games, shortcuts, payment cancellation and TTY: OK")
 
 
 if __name__ == "__main__":
