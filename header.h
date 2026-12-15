@@ -54,7 +54,7 @@
 #define ism "Trading post\nTrader phase: Owner can sell 1 more additional good than others."
 #define isn "Archive\nCouncillor phase: Owner adds all cards he draws to his hand and discards from entire his hand."
 #define iso "Prefecture\nCouncillor phase: Owner chooses addtional 1 card to leave."
-#define isp "Gold mine\nProspector phase: Owner draw 4 cards after the action of prospector. If 4 cards are all different, the owner gains one of four cards. Otherwise, the owner gains nothing."
+#define isp "Gold mine\nProspector phase: Owner draw 4 cards after the action of prospector. If all 4 costs are different, the owner gains one of four cards. Otherwise, the owner gains nothing."
 #define isq "Library: double the privileges.\nBuilder phase: Owner pays two card less.\nProducer phase: Owner can produce at most 2 additional goods.\nTrader phase: Owner can sell at most 2 additional goods.\nCouncillor phase: Owner choose 1 card of 8 cards.\nProspector phase: Owner draws 1 additional card."
 #define isr "Statue\nNO special effect."
 #define iss "Victory column\nNO special effect."
@@ -63,70 +63,6 @@
 #define isv "City hall\nAt game end: Owner gains extra 1pt for each built spcial building including this one"
 #define isw "Triumphal arch\nAt game end: Owner gains extra 4 pts for having 1 built monument, gains extra 6 pts for having 2 built monuments, or gains extra 8 pts for having 3 built monuments"
 #define isx "Palace\nAt game end: Owner gains extra 1 pt for every 4 pts(rounding down) gained by other buildings."
-
-#define parameter &(hand[0]), construction,&num_of_con[0],&num_of_emp[0],good,&num_of_good[0],ability[0],phase,governor,role,set,&deck_size,&card_using,deck,dis,chapel,lib
-
-#define print_screen()\
-system("clear");\
-if(governor == 0){\
-	puts("---------------------");\
-	printf("|The governor is you|\t");\
-	printf("\tSupply: %d\t", *pDeck_size - *pCard_using);\
-	printf("\tDiscard: %d\n", dis -> size);\
-	puts("---------------------");\
-}\
-else{\
-	puts(  "------------------------");\
-	printf("|The governor is CPU %d|\t",governor);\
-	printf("\tSupply: %d\t", *pDeck_size - *pCard_using);\
-	printf("\tDiscard: %d\n", dis -> size);\
-	puts(  "------------------------");\
-}\
-puts("Roles can be choosed: ");\
-if(role[0] == 1){\
-	printf("(1)Builder   ");\
-}\
-if(role[1] == 1){\
-	printf("(2)Councillor   ");\
-}\
-if(role[2] == 1){\
-	printf("(3)Producer   ");\
-}\
-if(role[3] == 1){\
-	printf("(4)Prospector   ");\
-}\
-if(role[4] == 1){\
-	printf("(5)Trader   ");\
-}\
-puts("");\
-puts("");\
-print_building(construction,good,set -> players,chapel);\
-puts("");\
-puts("Hand:");\
-print_hand(&(hand[0]),cost);\
-puts("");\
-
-#define pause()\
-puts("Press any key to continue...");\
-getch();\
-
-#define reshuffle()\
-if(*pCard_using == *pDeck_size){\
-	memset(deck,0,*pDeck_size);\
-	sListNode *pNode = dis -> pHead;\
-	uint32_t re = 0;\
-	while(pNode){\
-		deck[re] = pNode -> data;\
-		pNode = pNode -> pNext;\
-		re++;\
-	}\
-	*pCard_using = 0;\
-	*pDeck_size = dis -> size;\
-	delAllNode(dis);\
-	shuffle(deck,*pDeck_size,set -> players);\
-	puts("Reshuffling. Press any key to continue...");\
-	getch();\
-}\
 
 #define ex()\
 printf("---------------------\n\
@@ -155,9 +91,10 @@ puts("");
 
 typedef struct Game_setting
 {
-	uint8_t difficulty; //0 for normal, 1 for insane
+	uint8_t difficulty; // 0: normal, 1: easy, 2: practice
 	uint8_t players;// 2~4
-	uint8_t cheat;
+	uint8_t demo, trace;
+	uint32_t seed;
 
 }game_setting;
 typedef struct _sList
@@ -234,21 +171,13 @@ int32_t delNode( sList *pList, int32_t val );
 int32_t getListSize( sList *pList );
 int32_t printList( sList *pList );
 
-void main_menu();
+void clear_screen(void);
+void wait_key(void);
+void main_menu(void);
 void setting(game_setting *);
-void intro();
-void bye();
-void game(game_setting *);
-void shuffle(int32_t [], int32_t , uint8_t);
-void end_game(int32_t **, int8_t **, sList *, int32_t *, int32_t *, uint8_t);
-uint32_t count_points(int32_t *, int8_t *, int32_t);
-void print_building(int32_t **,int32_t **, uint8_t, int32_t []);
-void print_hand(sList *, uint8_t *);
-
-void discard(sList *, sList *);
-void chapel_card(int32_t *, sList *, sList *);
-void build(sList *hand, int32_t **construction, int32_t *pNum_of_con, int32_t *pNum_of_emp, int32_t **good, int32_t *pNum_of_good, int8_t *ability, uint8_t phase, uint8_t governor, int8_t role[], game_setting *set, int32_t *pDeck_size, int32_t *pCard_using, int32_t deck[], sList *dis, int32_t chapel[], uint8_t lib);
-void council(sList *hand, int32_t **construction, int32_t *pNum_of_con, int32_t *pNum_of_emp, int32_t **good, int32_t *pNum_of_good, int8_t *ability, uint8_t phase, uint8_t governor, int8_t role[], game_setting *set, int32_t *pDeck_size, int32_t *pCard_using, int32_t deck[], sList *dis, int32_t chapel[], uint8_t lib);
-void prospect(sList *hand, int32_t **construction, int32_t *pNum_of_con, int32_t *pNum_of_emp, int32_t **good, int32_t *pNum_of_good, int8_t *ability, uint8_t phase, uint8_t governor, int8_t role[], game_setting *set, int32_t *pDeck_size, int32_t *pCard_using, int32_t deck[], sList *dis, int32_t chapel[], uint8_t lib);
-void produce(sList *hand, int32_t **construction, int32_t *pNum_of_con, int32_t *pNum_of_emp, int32_t **good, int32_t *pNum_of_good, int8_t *ability, uint8_t phase, uint8_t governor, int8_t role[], game_setting *set, int32_t *pDeck_size, int32_t *pCard_using, int32_t deck[], sList *dis, int32_t chapel[], uint8_t lib);
-void trade(sList *hand, int32_t **construction, int32_t *pNum_of_con, int32_t *pNum_of_emp, int32_t **good, int32_t *pNum_of_good, int8_t *ability, uint8_t phase, uint8_t governor, int8_t role[], game_setting *set, int32_t *pDeck_size, int32_t *pCard_using, int32_t deck[], sList *dis, int32_t chapel[], uint8_t price, uint8_t lib);
+void intro(void);
+void bye(void);
+void shuffle(int32_t [], int32_t, uint8_t);
+uint32_t count_points(const int32_t *, const int8_t *, int32_t);
+void print_building(int32_t **, int32_t **, uint8_t, int32_t []);
+void print_hand(sList *, const uint8_t *);

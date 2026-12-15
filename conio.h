@@ -2,6 +2,6 @@
 
 void initTermios(int);
 void resetTermios(void);
-char getch_(int);
-char getch(void);
-char getche(void);
+int getch_(int);
+int getch(void);
+int getche(void);

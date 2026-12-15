@@ -1,1188 +1,383 @@
-#include<stdio.h>
-#include<stdint.h>
-#include<stdlib.h>
-#include<time.h>
-#include<string.h>
+#include <errno.h>
+#include <string.h>
+#include <unistd.h>
 
-#include"header.h"
-#include"conio.h"
+#include "rules.h"
+#include "conio.h"
 
-int main()
-{	
-	atexit(bye);
-	srand(time(NULL));
-	game_setting set =
-	{
-		.difficulty = 0,
-		.players = 4,
-		.cheat = 0
-	
-	};
-	
-	char opt = '\0';
-	while(1){
-		main_menu();
-		opt = getch();
-		if(opt == '1'){
-			game(&set);
-		}
-		else if(opt == '2'){
-		
-			setting(&set);
-				
-		}
-		else if(opt == '3'){
-			intro();
-		}
-		else if(opt == '0'){	
-				
-			return 0;
-		}
-		else{
-			
-			continue;
-		}
-		
-		
-	}
-	
+static const char *role_names[] = {"Builder", "Councillor", "Producer", "Prospector", "Trader"};
 
-	return 0;
+static int human(const Table *table, int index)
+{
+    return index == 0 && !table->settings.demo;
 }
 
-void game(game_setting *set)
+static int stopped(void)
 {
-	system("clear");
-	int8_t governor = 0;
-	int8_t role[5] = {0};
-	/*
-	* 0 is builder 
-	* 1 is councillor
-	* 2 is producer
-	* 3 is prospector
-	* 4 is trader
-	*/
-	
-	//all cards
-	int32_t deck[110] = {
-		INDIGO_PLANT,0,0,0,0,0,0,0,0,0,
-		SUGAR_MILL,1,1,1,1,1,1,1,
-		TOBACCO_STORAGE,2,2,2,2,2,2,2,
-		COFFEE_ROASTER,3,3,3,3,3,3,3,
-		SILVER_SMELTER,4,4,4,4,4,4,4,
-		TOWER,5,5,
-		CHAPEL,6,6,
-		SMITHY,7,7,
-		POOR_HOUSE,8,8,
-		BLACK_MARKET,9,9,
-		CRANE,10,10,
-		CARPENTER,11,11,
-		QUARRY,12,12,
-		WELL,13,13,
-		AQUEDUCT,14,14,
-		MARKET_STAND,15,15,
-		MARKET_HALL,16,16,
-		TRADING_POST,17,17,
-		ARCHIVE,18,18,
-		PREFECTURE,19,19,
-		GOLD_MINE,20,20,
-		LIBRARY,21,21,
-		STATUE,22,22,
-		VICTORY_COLUMN,23,23,
-		HERO,24,24,
-		GUILD_HALL,25,
-		CITY_HALL,26,
-		TRIUMPHAL_ARCH,27,
-		PALACE,28	
-	};
-	
-	int32_t deck_size = 110;
-	int32_t *pDeck_size = &deck_size;
-	//counter for deck
-	int32_t card_using = set ->  players;
-	int32_t *pCard_using = &card_using;
-	
-	sList d;
-	sList *dis = &d;
-	initList(dis);
-	
-	shuffle(deck,deck_size,set -> players);
-	
-	#ifdef DEBUG
-	for(int i = 0; i < 110; i++){
-		printf("%d %d\t", deck[i], i);
-		if((i + 1) % 4 == 0){
-			puts("");
-			
-		}
-	}
-	puts("");
-	#endif
-	
-	uint8_t cost[30] = {1,2,3,4,5,3,3,1,2,2,2,3,4,2,3,2,4,2,1,3,1,5,3,4,5,6,6,6,6,100};
-	
-	uint8_t price[5][5] = {{1,1,1,2,2},{1,1,2,2,2},{1,1,2,2,3},{1,2,2,2,3},{1,2,2,3,3}};
-	
-	//create players' hand cards linked list
-	sList hand[4];
-	//distribute the cards
-	for(int i = 0; i < set -> players; i++){
-		initList( &(hand[i]));
-		for(int j = 0; j < 5 + i; j++, card_using++){
-			addNode(&(hand[i]),deck[card_using]);
-		}
-	}
-	
-	//calloc points gotton form chapel
-	int32_t *chapel = calloc(set -> players,sizeof(int32_t));
-	for(int i = 0; i < set -> players; i++){
-		chapel[i] = 0;
-	}
-	
-	//calloc platers' abilities 
-	int8_t **ability = calloc(set -> players,sizeof(int8_t *));
-	for(int i = 0; i < set -> players; i++){
-		ability[i] = calloc(29,sizeof(int8_t));
-		for(int j = 0; j < 29; j++){
-			ability[i][j] = 0;
-		}
-	}
-	
-	//calloc construction
-	int32_t **construction = calloc(set -> players,sizeof(int32_t *));
-	for(int i = 0; i < set -> players; i++){
-		construction[i] = calloc(12,sizeof(int32_t));
-		
-		for(int j = 1; j < 12; j++){
-			construction[i][j] = -1;
-		}
-	}
-	
-	//calloc numbers of constructions
-	int32_t *num_of_con = calloc(set -> players,sizeof(int32_t));
-	for(int i = 0; i < set -> players; i++){
-		num_of_con[i] = 1;
-	}
-	
-	//calloc numbers of empty prodution budings
-	int32_t *num_of_emp = calloc(set -> players,sizeof(int32_t));
-	for(int i = 0; i < set -> players; i++){
-		num_of_emp[i] = 1;
-	}
-	
-	//calloc the good of construction
-	int32_t **good = calloc(set -> players,sizeof(int32_t *));
-	for(int i = 0; i < set -> players; i++){
-		good[i] = calloc(12,sizeof(int32_t));
-		
-		for(int j = 0; j < 12; j++){
-			good[i][j] = -1;
-		}
-	}
-	
-	//calloc numbers of goods
-	int32_t *num_of_good = calloc(set -> players,sizeof(int32_t));
-	for(int i = 0; i < set -> players; i++){
-		num_of_good[i] = 0;
-	}
-	
-	#ifdef DEBUG
-	/*
-	for(int i = 0; i < set -> players; i++){
-		for(int j = 0; j < 12; j++){
-			printf("%d", construction[i][j]);
-		}
-		puts("");
-	}
-	
-	for(int i = 0; i < set -> players; i++){
-		for(int j = 1; j < 12; j++){
-			construction[i][j] = rand() % 29;
-		}
-	}
-	
-	puts("-----------------------------------------");
-	for(int i = 0; i < set -> players; i++){
-		for(int j = 0; j < 12; j++){
-			printf("%d  ", construction[i][j]);
-		}
-		puts("");
-	}
-	*/
-	printf("hand[0].size: %d\n",hand[0].size);
-	#endif
-	
-	
-	uint8_t title = rand() % 4;
-	char opt = '\0';
-	uint32_t round = 1;
-	uint8_t rNow = 0; //role now
-	uint8_t phase = 0; // 0 is player 1, 2, 3 are CPU
-	uint8_t lib = 1;
-	
-	while(1){
-	
-		if(ability[0][CHAPEL]){
-			print_screen();
-			chapel_card(&chapel[0],&(hand[0]),dis);
-		}
-		
-		for(int i = 1; i < set -> players; i++){
-			if(ability[i][CHAPEL] == 1 && hand[i].size > 1){
-				if(construction[i][3] == -1){
-					addNode(dis,getMax(&(hand[i])));
-					delNode(&(hand[i]),getMax(&(hand[i])));
-				}
-				else{
-					addNode(dis,getMin(&(hand[i])));
-					delNode(&(hand[i]),getMin(&(hand[i])));
-				}
-				
-				chapel[i]++;
-					
-			}
-		}
+    return feof(stdin) || ferror(stdin);
+}
 
-		
-		
-		//reset roles can be choosed
-		memset(role,1,5);
-		
-		print_screen();
-		
-		//first round discard
-		if(round == 1){
-	
-				puts("You need to discard down to 4 cards.");
-				discard(&(hand[0]),dis);
-				print_screen();
-		
-			
-			for(int i = 1; i < set -> players; i++){
-				for(int j = 0; j < i + 1; j++){
-					addNode(dis,getMax(&(hand[i])));
-					delNode(&(hand[i]),getMax(&(hand[i])));
-				}
-				printf("CPU %d discards down to 4 cards.\n", i);
-				pause();
-				print_screen();
-			}
-		}
-		//else round discard
-		else{
-			for(int i = hand[0].size; i > (ability[0][TOWER] ? 12 : 7); i--){
-				print_screen();
-				printf("You need to discard down to %d cards.\n", (ability[0][TOWER] ? 12 : 7));
-				discard(&(hand[0]),dis);
-			}
-			for(int i = 1; i < set -> players; i++){
-			
-				for(int j = hand[i].size, k = 0; j > (ability[i][TOWER] ? 12 : 7); j--, k++){
-					if(k == 0){
-						printf("CPU %d discards.\n", i);
-						pause();
-						print_screen();
-					}
-					if(num_of_emp[i] >= 3){
-						addNode(dis,getMax(&(hand[i])));
-						delNode(&(hand[i]),getMax(&(hand[i])));
-					}
-					else{
-						addNode(dis,getMin(&(hand[i])));
-						delNode(&(hand[i]),getMin(&(hand[i])));
-					}
-				}
-				
-			}
-		}
-		
-		
-		
-		
-		phase = governor;
-		for(int i = 0; i < set -> players; i++){
-			
-			print_screen();
-			if(phase == 0){
-				
-				while(1){
-					print_screen();
-					puts("Please choose a role: ");
-					opt = getch();
-					int32_t cho = opt - '0';
-					if(cho > 0 && cho < 6){
-						if(role[cho - 1]){
-							print_screen();
-							switch(cho - 1){
-								case BUILDER:
-									puts("Builder");
-									puts("Action: each player can build one building.");
-									puts("Privilige: bulilder pay one card less.");
-								break;
-								case COUNCILLOR:
-									puts("Councillor");
-									puts("Action: each player chooses one of two cards.");
-									puts("Privilige: councillor draw additional three card.");
-								break;
-								case PRODUCER:
-									puts("Producer");
-									puts("Action: each player can produce one good.");
-									puts("Privilige: Producer can produce one additional good.");
-								break;
-								case PROSPECTOR:
-									puts("Prospector");
-									puts("Action: none.");
-									puts("Privilige: prospector draw one card.");
-								break;
-								case TRADER:
-									puts("Trader");
-									puts("Action: each player can sell one good.");
-									puts("Privilige: trader can sell one additional good.");
-								break;
-							}
-							puts("");
-							puts("Do you want to choose this one? press 'y' for yes, else for no.");
-							opt = getch();
-							if(opt == 'y'){
-								rNow = cho - 1;
-								role[cho - 1] = 0;
-								print_screen();
-								//printf("rNow: %hhu\n", rNow);
-								break;
-							}
-							else{
-								continue;
-							}
-						}
-					}
-					
-				}
-					
-			}
-			else{
-				if(set -> difficulty){
-				
-					if(role[PROSPECTOR]){
-						
-						role[PROSPECTOR] = 0;
-						rNow = PROSPECTOR;
-						print_screen();
-						printf("CPU %hhu chooses to be prospector.\n", phase);
-						pause();
-					}
-					else if(role[COUNCILLOR]){
-						role[COUNCILLOR] = 0;
-						rNow = COUNCILLOR;
-						print_screen();
-						printf("CPU %hhu chooses to be councillor.\n", phase);
-						pause();
-					}
-					else if(role[TRADER]){
-						role[TRADER] = 0;
-						rNow = TRADER;
-						print_screen();
-						printf("CPU %hhu chooses to be trader.\n", phase);
-						pause();
-					}
-					else if(role[PRODUCER]){
-						role[PRODUCER] = 0;
-						rNow = PRODUCER;
-						print_screen();
-						printf("CPU %hhu chooses to be producer.\n", phase);
-						pause();
-					}
-					else{
-						role[BUILDER] = 0;
-						rNow = BUILDER;
-						print_screen();
-						printf("CPU %hhu chooses to be builder.\n", phase);
-						pause();
-					}
-				
-				}
-				else{
-					if(role[PROSPECTOR]){
-						
-						role[PROSPECTOR] = 0;
-						rNow = PROSPECTOR;
-						print_screen();
-						printf("CPU %hhu chooses to be prospector.\n", phase);
-						pause();
-					}
-					else if(hand[phase].size > cost[getMin(&(hand[phase]))] && role[BUILDER]){
-						
-						role[BUILDER] = 0;
-						rNow = BUILDER;
-						print_screen();
-						printf("CPU %hhu chooses to be builder.\n", phase);
-						pause();
-					}
-					else if(num_of_emp[phase] > 1 && role[PRODUCER]){
-						
-						role[PRODUCER] = 0;
-						rNow = PRODUCER;
-						print_screen();
-						printf("CPU %hhu chooses to be producer.\n", phase);
-						pause();
-					}
-					else if(num_of_good[phase] > 1 && role[TRADER]){
-						
-						role[TRADER] = 0;
-						rNow = TRADER;
-						print_screen();
-						printf("CPU %hhu chooses to be trader.\n", phase);
-						pause();
-					}
-					else if(role[COUNCILLOR]){
-						role[COUNCILLOR] = 0;
-						rNow = COUNCILLOR;
-						print_screen();
-						printf("CPU %hhu chooses to be councillor.\n", phase);
-						pause();
-					}
-					else if(hand[phase].size > 0 && role[BUILDER]){
-					
-						role[BUILDER] = 0;
-						rNow = BUILDER;
-						print_screen();
-						printf("CPU %hhu chooses to be builder.\n", phase);
-						pause();
-					
-					}
-					else if(num_of_good[phase] && role[TRADER]){
-						role[TRADER] = 0;
-						rNow = TRADER;
-						print_screen();
-						printf("CPU %hhu chooses to be trader.\n", phase);
-						pause();
-					}
-					else if(role[PRODUCER]){
-						role[PRODUCER] = 0;
-						rNow = PRODUCER;
-						print_screen();
-						printf("CPU %hhu chooses to be producer.\n", phase);
-						pause();
-					}
-					else if(role[TRADER]){
-						role[TRADER] = 0;
-						rNow = TRADER;
-						print_screen();
-						printf("CPU %hhu chooses to be trader.\n", phase);
-						pause();
-					}
-					else{
-						
-						role[BUILDER] = 0;
-						rNow = 0;
-						print_screen();
-						printf("CPU %hhu chooses to be builder.\n", phase);
-						pause();
-					}
-					
-				}
-			}
-			
-			for(int j = 0, act = phase; j < set -> players; j++){
-				
-				switch(rNow){
-					case BUILDER:
-						if(act == 0){
-							build(parameter);	
-						}
-						else{
-						
-						
-							if(set -> difficulty == 2){
-								print_screen();
-								printf("CPU %hhu builds nothing.\n", act);
-								pause();
-								if(act < set -> players - 1){
-									act++;
-								}
-								else{
-									act = 0;
-								}
-								continue;
-							}
-							
-							sListNode *pNode = hand[act].pHead; ;
-							uint8_t using;
-							if(hand[act].size == 0){
-								print_screen();
-								printf("CPU %hhu builds nothing.\n", act);
-								pause();
-								if(act < set -> players - 1){
-									act++;
-								}
-								else{
-									act = 0;
-								}
-								continue;
-							}
-							
-							if(num_of_emp[act] < 2){
-							
-								if(pNode == NULL){
-									print_screen();
-									printf("CPU %hhu builds nothing.\n", act);
-									pause();
-									if(act < set -> players - 1){
-										act++;
-									}
-									else{
-										act = 0;
-									}
-									continue;
-								}
-								
-								while(pNode -> data > SILVER_SMELTER && pNode){
-									pNode = pNode -> pNext;
-									if(pNode == NULL){
-										break;
-									}
-								}
-								
-								if(pNode == NULL){
-									print_screen();
-									printf("CPU %hhu builds nothing.\n", act);
-									pause();
-									if(act < set -> players - 1){
-										act++;
-									}
-									else{
-										act = 0;
-									}
-									continue;
-								}
-								
-								using = (cost[pNode -> data] - (phase == act ? 1 + (ability[act][LIBRARY] * lib): 0) - (ability[act][QUARRY] && (pNode -> data >= TOWER) ? 1 : 0));
-								if(pNode -> data <= SILVER_SMELTER && ability[act][SMITHY]){
-									using--;
-								}
-								
-								while(using > hand[act].size && pNode){
-									pNode = pNode -> pNext;
-									
-									if(pNode == NULL){
-										break;
-									}
-									
-									using = (cost[pNode -> data] - (phase == act ? 1 + ability[act][LIBRARY] * lib : 0) - (ability[act][QUARRY] && (pNode -> data >= TOWER) ? 1 : 0));
-									if(pNode -> data <= SILVER_SMELTER && ability[act][SMITHY]){
-										using--;
-									}
-								}
-								
-								if(pNode == NULL){
-									print_screen();
-									printf("CPU %hhu builds nothing.\n", act);
-									pause();
-									if(act < set -> players - 1){
-										act++;
-									}
-									else{
-										act = 0;
-									}
-									continue;
-								}
-							}
-							else{
-							
-								if(pNode == NULL){
-									print_screen();
-									printf("CPU %hhu builds nothing.\n", act);
-									pause();
-									if(act < set -> players - 1){
-										act++;
-									}
-									else{
-										act = 0;
-									}
-									continue;
-								}
-								
-								using = (cost[pNode -> data] - (phase == act ? 1 + (ability[act][LIBRARY] * lib) : 0) - (ability[act][QUARRY] && (pNode -> data >= TOWER) ? 1 : 0));
-								if(pNode -> data <= SILVER_SMELTER && ability[act][SMITHY]){
-									using--;
-								}
-								
-								while(cost[pNode -> data] >= hand[act].size && ability[pNode -> data] && pNode){
-									pNode = pNode -> pNext;
-									if(pNode == NULL){
-										break;
-									}
-									using = (cost[pNode -> data] - (phase == act ? 1 + (ability[act][LIBRARY] * lib) : 0) - (ability[act][QUARRY] && (pNode -> data >= TOWER) ? 1 : 0));
-									if(pNode -> data <= SILVER_SMELTER && ability[act][SMITHY]){
-										using--;
-									}
-								}
-								
-							}
-							
-							if(pNode == NULL){
-								print_screen();
-								printf("CPU %hhu builds nothing.\n", act);
-								pause();
-								if(act < set -> players - 1){
-									act++;
-								}
-								else{
-									act = 0;
-								}
-								continue;
-							}
-							
-							construction[act][num_of_con[act]] = pNode -> data;
-							if(construction[act][num_of_con[act]] <= SILVER_SMELTER){
-								num_of_emp[act]++;
-							}
-							num_of_con[act]++;
-							ability[act][pNode -> data]++;
-							delNode(&(hand[act]),pNode -> data);
-							
-							if(hand[act].size == using){
-								delAllNode(&(hand[act]));	
-							}
-							else{
-							
-								for(int k = 0; k < using; k++){
-									if(hand[act].size - using > 2){
-										delNode(&(hand[act]),getMax(&(hand[act])));
-									}
-									else{
-										delNode(&(hand[act]),getMin(&(hand[act])));
-									}
-								}
-								
-							}
-							
-							print_screen();
-							printf("CPU %hhu builds.\n", act);
-							pause();
-							
-							
-							if(ability[act][CARPENTER] && pNode -> data >= TOWER && pNode -> data != CARPENTER){
-								addNode(&(hand[act]),deck[card_using]);
-								card_using++;
-								reshuffle();
-							}
-							if(ability[POOR_HOUSE] && hand -> size <= 1 && pNode -> data != POOR_HOUSE){
-								print_screen();
-								addNode(hand,deck[card_using]);
-								card_using++;
-								reshuffle();
-							}	
-									
-						}				
-						
-						
-					break;
-					case COUNCILLOR:
-						if(act == 0){
-							council(parameter);
-						}
-						else{
-							uint8_t draw = 2;
-							uint8_t get = 1;
-							
-							if(act == phase){
-								draw += 3;
-								if(ability[act][LIBRARY] && lib){
-									draw += 3;
-								}
-							}
-							
-							if(ability[act][PREFECTURE]){
-								get = 2;
-							}
-							
-							if(ability[act][ARCHIVE]){
-								for(int k = 0; k < draw; k++){
-									addNode(&(hand[act]),deck[card_using]);
-									card_using++;
-									reshuffle();
-								}
-								
-								for(int k = 0; k < draw - get; k++){
-									if(num_of_emp[act] >= 2){
-										addNode(dis,getMax(&(hand[act])));
-										delNode(&(hand[act]),getMax(&(hand[act])));
-									}
-									else{
-										addNode(dis,getMin(&(hand[act])));
-										delNode(&(hand[act]),getMin(&(hand[act])));
-									}
-								}
-								
-								
-							}
-							else{
-								sList temp;
-								initList(&temp);
-								for(int i = 0; i < draw; i++){
-									addNode(&temp,deck[card_using]);
-									(card_using)++;
-									reshuffle();
-								}
-								sListNode *pNode;
-								for(int i = 0; i < get; i++){
-									
-									if(num_of_emp[act] >= 2){
-										pNode = temp.pHead;
-									}
-									else{
-										pNode = temp.pTail;
-									}
-									addNode(&(hand[act]),pNode -> data);
-									delNode(&temp,pNode -> data);
-								}
-								
-								pNode = temp.pHead;
-								while(pNode){
-									addNode(dis,pNode -> data);
-									delNode(&temp,pNode -> data);
-									pNode = pNode-> pNext;
-								}
-							}
-							
-							print_screen();
-							printf("CPU %hhu draws %hhu cards and keeps %hhu\n",act,draw,get);
-							pause();
-						}
-					break;
-					case PRODUCER:
-						if(act == 0){
-							produce(parameter);
-						}
-						else{
-						
-							int32_t already = 0;
-							int32_t produce = 1;
-							if(ability[act][AQUEDUCT]){
-								if(ability[act][LIBRARY] && lib){
-									if(phase == act){
-										produce = 4;
-									}
-								}
-								else{
-									if(phase == act){
-										produce = 2;
-									}
-									else{
-										produce = 3;
-									}
-								}
-							}
-							else{
-								if(phase == act){
-									produce++;
-									if(ability[act][LIBRARY] && lib){
-										produce++;
-									}
-								}
-							}
-							
-							if(set -> difficulty == 2){
-								produce = 0;	
-								print_screen();
-								printf("CPU %hhu produces nothing.\n", act);
-								pause();
-							}
-							else if(set -> difficulty){
-								produce = 1;
-							}
-							
-							for(int k = 0; k < produce; k++){
-							
-								if(num_of_emp[act] == 0 && k == 0){
-									print_screen();
-									printf("CPU %hhu produces nothing.\n", act);
-									pause();
-									break;
-								}
-								else if(num_of_emp[act] == 0){
-									break;
-								}
-								
-								for(int l = 11; l >= 0; l--){
-									if(construction[act][l] != -1 && construction[act][l] <= SILVER_SMELTER && good[act][l] == -1){
-										#ifdef DEBUG
-											print_screen();
-											puts("DEBUG");
-											printf("construction[act][l]: %d\n",construction[act][l]);
-											printf("l: %d  act: %hhu\n", l, act);
-											printf("good[act][l]: %d\n",good[act][l]);
-									
-											pause();
-										#endif
-										good[act][l] = deck[card_using];
-										num_of_good[act]++;
-										num_of_emp[act]--;
-										card_using++;
-										already++;
-										reshuffle();
-										break;
-									}
-								}
-								
-							}
-							
-							if(already > 0){
-								print_screen();
-								printf("CPU %hhu produces %d goods.\n", act, already);
-								pause();
-							}
-							
-							
-							if(ability[act][WELL] && already >= 2){
-								addNode(&(hand[act]),deck[card_using]);
-								card_using++;
-								reshuffle();
-							}
-						}
-							
-					break;
-					case PROSPECTOR:
-						if(act == 0){
-							prospect(parameter);
-						}
-						else{
-						
-							if(act == phase){
-								print_screen();
-								if(ability[act][LIBRARY] && lib){
-									printf("CPU %hhu draws 2 cards because of library.\n", act);
-									pause();
-									for(int i = 0; i < 2; i++){
-										addNode(&(hand[act]),deck[card_using]);
-										card_using++;
-										reshuffle();
-									}
-								}
-								else{
-									printf("CPU %hhu draws one card.\n", act);
-									pause();
-									addNode(&(hand[act]),deck[card_using]);
-									card_using++;
-									reshuffle();
-								}
-								
-							}
-							else{
-								print_screen();
-								printf("CPU %hhu does nothing.\n", act);
-								pause();
-							}
-							
-						}
-						
-					break;
-					case TRADER:
-						if(act == 0){
-							trade(parameter,title);
-						}
-						else{
-							//CPU////////////////////////////////////////////////////
-							int32_t already = 0;
-							int32_t trade = 1;
-							
-							if(ability[act][TRADING_POST]){
-								if(ability[act][LIBRARY] && lib){
-									if(phase == act){
-										trade = 4;
-									}
-								}
-								else{
-									if(phase == act){
-										trade = 2;
-									}
-									else{
-										trade = 3;
-									}
-								}
-							}
-							else{
-								if(phase == act){
-									trade++;
-									if(ability[act][LIBRARY] && lib){
-										trade++;
-									}
-								}
-							}
-							
-							if(set -> difficulty == 2){
-								trade = 0;
-								print_screen();
-								printf("CPU %hhu sells nothing.\n", act);
-								pause();	
-							}
-							else if(set -> difficulty){
-								trade = 1;
-							}
-							
-							for(int k = 0; k < trade; k++){
-								if(num_of_good[act] == 0 && k == 0){
-									print_screen();
-									printf("CPU %hhu trades nothing.\n", act);
-									pause();
-									break;
-								}
-								else if(num_of_good[act] == 0){
-									break;
-								}
-								
-								for(int l = 11; l >= 0; l--){
-								
-									if(good[act][l] >= 0){
-										print_screen()
-										printf("CPU %hhu sells ", act);
-										switch(construction[act][l]){
-											case INDIGO_PLANT: //0
-												printf("\033[34mIndigo\033[0m");
-											break;
-											case SUGAR_MILL: //1
-												printf("\033[37mSugar\033[0m");
-											break;
-											case TOBACCO_STORAGE: //2
-												printf("\033[33mTobacco\033[0m");
-											break;
-											case COFFEE_ROASTER: //3
-												printf("\033[31mCoffee\033[0m");
-											break;
-											case SILVER_SMELTER: //4
-												printf("\033[36mSilver\033[0m");
-											break;
-										}
-										puts("");
-										
-										for(int j = 0; j < price[title][construction[act][l]]; j++){
-											addNode(&(hand[act]),deck[card_using]);
-											card_using++;
-											reshuffle();
-										}
-										addNode(dis,good[act][l]);
-										good[act][l] = -1;
-										num_of_good[act]--;
-										num_of_emp[act]++;
-										pause();
-									
-										break;
-									}
-								}
-							}
-							
-							if(ability[act][MARKET_HALL] && already >= 1){
-								addNode(&(hand[act]),deck[*pCard_using]);
-								card_using++;
-								reshuffle();
-							}
-							if(ability[act][MARKET_STAND] && already >= 2){
-								addNode(&(hand[act]),deck[*pCard_using]);
-								card_using++;
-								reshuffle();								
-							}						
-														
-						}
-						
-					break;
-					 
-				}
-				
-				
-				
-				if(act < set -> players - 1){
-					act++;
-				}
-				else{
-					act = 0;
-				}
-			}
-			
-			if(rNow == BUILDER){
-				for(int k = 0; k < set -> players; k++){
-					if(num_of_con[i] == 12){
-						print_screen();
-						puts("Some players have built 12 buildings.");
-						pause();
-						goto end;
-					}
-				}
-			}
-			else if(rNow == TRADER){
-			
-				title++;
-				if(title > 4){
-					title = 0;
-				}	
-				
-			}
-			else if(rNow == PROSPECTOR){
-				for(int j = phase, k = 0; k < set -> players; k++){
-					if(ability[j][GOLD_MINE]){
-						sList temp;
-						initList(&temp);
-						for(int i = 0; i < 4; i++){
-							addNode(&temp,deck[card_using]);
-							card_using++;
-							reshuffle();
-						}
-						print_screen();
-						if(j == 0){
-							puts("you draw 4 cards because of gold mine.");
-							print_hand(&temp,cost);
-						}
-						sListNode *pNode = temp.pHead;
-						int32_t check[4] = {0};
-						int32_t counter = 0;
-						for(int i = 0; i < 4; i++){
-							check[i] =  cost[pNode -> data];
-							pNode = pNode -> pNext;
-						}
-						pNode = temp.pHead;
-						for(int l = 0; l < 4; l++){
-							if(check[l % 4] != check[(l + 1) % 4]){
-								counter++;	
-							}
-						}
-						if(counter == 4){
-							if(j == 0){
-								puts("Congratulations! You can gain one of them. ");
-								char opt = '\0';
-								int32_t cho = 0;
-								while(1){
-									opt = getch();
-									cho = (int32_t)opt - '0';
-									if(cho < 1 || cho > 4){
-										continue;
-									}
-									else{
-										pNode = temp.pHead;
-										for(int i = 0; i < cho - 1; i++){
-											pNode = pNode -> pNext;
-										}
-										addNode(&(hand[0]),pNode -> data);
-										delNode(&temp,pNode -> data);
-										
-										pNode = temp.pHead;
-										for(int k = 0 ; k < 3; k++){
-											addNode(dis,pNode -> data);
-										}
-										delAllNode(&temp);
-										break;
-									}
-								}
-							}
-							else{
-								printf("CPU %d finds gold.\n", j);
-								if(hand[j].size > (ability[j][TOWER] ? 5 : 3)){
-									addNode(&(hand[j]),getMax(&temp));	
-									delNode(&temp,getMax(&temp));
-								}
-								else{
-									addNode(&(hand[j]),getMin(&temp));	
-									delNode(&temp,getMin(&temp));
-								}
-								pause();
-								pNode = temp.pHead;
-								for(int k = 0 ; k < 3; k++){
-									addNode(dis,pNode -> data);
-								}
-								delAllNode(&temp);
-								
-							}
-						}
-						else{
-							if(j == 0){
-								puts("Failed. You gain nothing.");
-							}
-							else{
-								printf("CPU %d failed to mine.\n", j);
-							}
-							pause();
-							while(pNode){
-								addNode(dis,pNode -> data);
-								delNode(&temp,pNode -> data);
-								pNode = pNode-> pNext;
-							}
-						}
-					}
-					if(j < set -> players - 1){
-						j++;
-					}
-					else{
-						j = 0;
-					}
-		
-				}
-			}
-			#ifdef DEBUG
-					puts("");
-					printf("hand[0].size: %d\n",hand[0].size);
-					for(int i = 0; i < set -> players; i++){
-						printf("%i\n",i);
-						print_hand(&(hand[i]),cost);
-						printf("con%d emp%d good%d\n", num_of_con[i], num_of_emp[i], num_of_good[i]);
-					}
-					puts("");
-					printList(dis);
-				
-					// leave for debug
-					puts("now press 0 to leave");
-					opt = getch();
-					if(opt == '0'){
-						break;
-					}
-			#endif
-			if(set -> players == 2){
-				if(i == 1 && lib){
-					i--; // one more time
-					lib = 0;
-				}
-				else if(i == 1 && lib == 0){
-					lib = 1;
-				}
-				
-			}
-			
-			if(phase < set -> players - 1){
-				phase++;
-			}
-			else{
-				phase = 0;
-			}
-			
-		}
-		
-		if(governor < set -> players - 1){
-			governor++;
-		}
-		else{
-			governor = 0;
-		}
-		round++;
-		print_screen();
-		puts("This round ends. Press Esc to return to main menu or else to continue...");
-		opt = getch();
-		if(opt == 27){
-			goto esc;
-		}
-	}
-	
-	end:
-	end_game(construction,ability,hand,chapel,num_of_good,set -> players);
-	esc:
-	for(int i = 0; i < set -> players; i++){
-		free(construction[i]);
-		free(good[i]);
-		free(ability[i]);
-		delAllNode(&(hand[i]));
-	}
-	free(chapel);
-	free(construction);
-	free(good);
-	free(ability);
-	free(num_of_con);
-	free(num_of_emp);
-	free(num_of_good);
-	return;
+static void announce(Table *table, int index, const char *message)
+{
+    if (table->settings.demo) return;
+    show_table(table);
+    if (index == 0) printf("You: %s\n", message);
+    else printf("CPU %d: %s\n", index, message);
+    wait_key();
+}
+
+static void discard_down(Table *table, int index, int limit)
+{
+    Player *p = &table->player[index];
+    while (p->hand.size > limit && !stopped()) {
+        int id;
+        if (human(table, index)) {
+            show_table(table);
+            printf("You need to discard down to %d cards.\n", limit);
+            puts("Please choose one card to discard from your hand.");
+            int number = choose_number(1, p->hand.size);
+            if (number < 0) return;
+            id = card_at(&p->hand, number - 1);
+        } else {
+            id = empty_count(p) >= 3 ? getMin(&p->hand) : getMax(&p->hand);
+        }
+        move_card(&p->hand, &table->supply.discard, id);
+    }
+}
+
+static void prepare_round(Table *table)
+{
+    for (int role = 0; role < 5; role++) table->available[role] = 1;
+    for (int i = 0; i < table->settings.players && !stopped(); i++) {
+        Player *p = &table->player[i];
+        if (p->ability[CHAPEL] && p->hand.size) {
+            int id = -1;
+            if (human(table, i)) {
+                show_table(table);
+                puts("Please choose one card to put in chapel or press 0 to cancel.");
+                int number = choose_number(0, p->hand.size);
+                if (number > 0) id = card_at(&p->hand, number - 1);
+            } else if (p->hand.size > 1) {
+                id = p->built < 4 ? getMax(&p->hand) : getMin(&p->hand);
+            }
+            // The original variant represents donations with points and
+            // recycles the card. Permanently removing it can empty the deck.
+            if (id >= 0 && move_card(&p->hand, &table->supply.discard, id)) p->chapel++;
+        }
+        int limit = table->round == 1 ? 4 : (p->ability[TOWER] ? 12 : 7);
+        discard_down(table, i, limit);
+    }
+}
+
+static int select_role(Table *table, int bonus)
+{
+    static const char *help[] = {
+        "Everyone may build one building. The Builder pays one card less.",
+        "Everyone keeps one of two cards. The Councillor draws three extra choices.",
+        "Everyone may produce a good. The Producer may produce one more.",
+        "Only the Prospector draws a card.",
+        "Everyone may sell a good. The Trader may sell one more."
+    };
+    int *available = table->available;
+    if (human(table, table->leader)) {
+        while (!stopped()) {
+            show_table(table);
+            puts("Please choose a role:");
+            int role = choose_number(1, 5) - 1;
+            if (role < 0) return -1;
+            if (!available[role]) {
+                puts("That role has already been chosen.");
+                continue;
+            }
+            printf("%s: %s\n", role_names[role], help[role]);
+            puts("Do you want to choose this one? Press 'y' for yes.");
+            if (getch() == 'y') return role;
+        }
+        return -1;
+    }
+    const Player *p = &table->player[table->leader];
+    BuildPlan plan;
+    int level = table->settings.difficulty;
+    // Prefer a playable build over a permanently unavailable fifth choice.
+    if (available[BUILDER] && plan_cpu_build(p, bonus, level, &plan)) return BUILDER;
+    if (!level && available[TRADER] && goods_count(p)) return TRADER;
+    if (!level && available[PRODUCER] && (empty_count(p) >= 2 || (empty_count(p) && !p->hand.size)))
+        return PRODUCER;
+    if (available[PROSPECTOR]) return PROSPECTOR;
+    if (available[COUNCILLOR]) return COUNCILLOR;
+    if (available[TRADER] && goods_count(p)) return TRADER;
+    if (available[PRODUCER] && empty_count(p)) return PRODUCER;
+    for (int i = 0; i < 5; i++) if (available[i]) return i;
+    return -1;
+}
+
+static void choose_drawn(Table *table, int i, sList *drawn, int keep)
+{
+    Player *p = &table->player[i];
+    for (int k = 0; k < keep && drawn->size; k++) {
+        int id;
+        if (human(table, i)) {
+            show_table(table);
+            print_hand(drawn, cost);
+            puts("You need to select one of these cards:");
+            int number = choose_number(1, drawn->size);
+            if (number < 0) break;
+            id = card_at(drawn, number - 1);
+        } else {
+            id = empty_count(p) >= 2 ? getMax(drawn) : getMin(drawn);
+        }
+        move_card(drawn, &p->hand, id);
+    }
+    move_all(drawn, &table->supply.discard);
+}
+
+static void council(Table *table, int i, int bonus)
+{
+    Player *p = &table->player[i];
+    int draw = 2 + 3 * bonus, keep = 1 + !!p->ability[PREFECTURE];
+    if (p->ability[ARCHIVE]) {
+        int limit = p->hand.size + keep;
+        deal(&table->supply, &p->hand, draw);
+        discard_down(table, i, limit);
+    } else {
+        sList drawn = {0};
+        deal(&table->supply, &drawn, draw);
+        choose_drawn(table, i, &drawn, keep);
+    }
+}
+
+static void mine(Table *table, int i)
+{
+    if (!table->player[i].ability[GOLD_MINE]) return;
+    sList drawn = {0};
+    deal(&table->supply, &drawn, 4);
+    int success = mine_succeeds(&drawn);
+    if (human(table, i)) {
+        show_table(table);
+        print_hand(&drawn, cost);
+        puts(success ? "Gold mine: four distinct costs. Keep one card." : "Gold mine: no card gained.");
+        wait_key();
+    }
+    choose_drawn(table, i, &drawn, success);
+}
+
+static int choose_slot(Table *table, int i, roles role)
+{
+    const Player *p = &table->player[i];
+    if (human(table, i)) {
+        show_table(table);
+        if (role == PRODUCER) {
+            puts("Choose one empty production building or press '0' to skip.");
+        } else {
+            const uint8_t *price = prices[table->market];
+            printf("Indigo: %d  Sugar: %d  Tobacco: %d  Coffee: %d  Silver: %d\n",
+                   price[0], price[1], price[2], price[3], price[4]);
+            puts("Choose one building with goods to sell or press '0' to skip.");
+        }
+        return choose_number(0, p->built) - 1;
+    }
+    int best = -1;
+    for (int slot = 0; slot < p->built; slot++) {
+        int id = p->buildings[slot];
+        if (id > SILVER_SMELTER || (role == PRODUCER) != (p->goods[slot] < 0)) continue;
+        if (best < 0 || id > p->buildings[best]) best = slot;
+    }
+    return best;
+}
+
+static void resolve_goods(Table *table, int i, roles role, int bonus)
+{
+    Player *p = &table->player[i];
+    int producing = role == PRODUCER;
+    int allowed = action_limit(p, bonus, producing ? AQUEDUCT : TRADING_POST);
+    if (!human(table, i) && table->settings.difficulty) allowed = 1;
+    int count = 0;
+    while (count < allowed && (producing ? empty_count(p) : goods_count(p))) {
+        int slot = choose_slot(table, i, role);
+        if (slot < 0) break;
+        if (producing && table->supply.next == table->supply.size && !table->supply.discard.size)
+            break;
+        int done = producing ? make_good(p, &table->supply, slot)
+                             : sell_good(p, &table->supply, slot, table->market);
+        if (done) count++;
+        else if (human(table, i)) announce(table, i, "Choose an eligible building.");
+        else break;
+    }
+    int extra = deal(&table->supply, &p->hand, phase_reward(p, role, count));
+    if (!table->settings.demo) {
+        char message[96];
+        snprintf(message, sizeof(message), "%s %d good(s). Bonus cards: %d.",
+                 producing ? "Produced" : "Sold", count, extra);
+        announce(table, i, message);
+    }
+}
+
+static void resolve_phase(Table *table, roles role, int library_active)
+{
+    int players = table->settings.players;
+    for (int offset = 0; offset < players && !stopped(); offset++) {
+        int i = (table->leader + offset) % players;
+        Player *p = &table->player[i];
+        int bonus = privilege(p, i == table->leader, library_active);
+        switch (role) {
+        case BUILDER: {
+            BuildPlan plan;
+            int wants;
+            if (human(table, i)) wants = choose_human_build(table, bonus, &plan);
+            else if (table->settings.difficulty == 2 && !bonus) wants = 0;
+            else wants = plan_cpu_build(p, bonus, table->settings.difficulty, &plan);
+            int built = wants && apply_build(p, &table->supply, &plan, bonus);
+            announce(table, i, built ? "Built a building." : "Skipped building.");
+            break;
+        }
+        case COUNCILLOR:
+            council(table, i, bonus);
+            break;
+        case PRODUCER:
+        case TRADER:
+            resolve_goods(table, i, role, bonus);
+            break;
+        case PROSPECTOR:
+            if (bonus) {
+                deal(&table->supply, &p->hand, bonus);
+                announce(table, i, "Prospected.");
+            }
+            break;
+        }
+    }
+    if (role == TRADER) table->market = (table->market + 1) % 5;
+    if (role == PROSPECTOR) {
+        for (int k = 0; k < players && !stopped(); k++)
+            mine(table, (table->leader + k) % players);
+    }
+}
+
+static void trace_phase(const Table *table, int role)
+{
+    printf("Round %d | Player %d | %s", table->round, table->leader + 1, role_names[role]);
+    for (int i = 0; i < table->settings.players; i++) {
+        const Player *p = &table->player[i];
+        printf(" | P%d: %d buildings, %d cards, %d goods", i + 1,
+               p->built, p->hand.size, goods_count(p));
+    }
+    puts("");
+}
+
+static int game(game_setting settings)
+{
+    Table table;
+    init_table(&table, settings);
+    int players = settings.players;
+    int result = EXIT_SUCCESS;
+    while (!stopped()) {
+        prepare_round(&table);
+        // With two players the governor picks twice, without a second Library bonus.
+        int phases = players == 2 ? 3 : players;
+        for (int k = 0; k < phases && !stopped(); k++) {
+            table.leader = (table.governor + k) % players;
+            int library_active = k < players;
+            int role = select_role(&table, privilege(&table.player[table.leader], 1, library_active));
+            if (role < 0) goto done;
+            table.available[role] = 0;
+            if (!human(&table, table.leader)) announce(&table, table.leader, role_names[role]);
+            resolve_phase(&table, (roles)role, library_active);
+            if (stopped()) goto done;
+            if (!table_is_valid(&table)) {
+                fputs("Inconsistent card or building counts.\n", stderr);
+                result = EXIT_FAILURE;
+                goto done;
+            }
+            if (settings.trace) trace_phase(&table, role);
+            // Finish everyone's Builder action before checking every player.
+            if (role == BUILDER) {
+                for (int i = 0; i < players; i++) {
+                    if (table.player[i].built >= MAX_BUILDINGS) {
+                        end_game(&table);
+                        goto done;
+                    }
+                }
+            }
+        }
+        if (stopped()) break;
+        if (!settings.demo) {
+            show_table(&table);
+            puts("This round ends. Press Esc to return to main menu or else to continue...");
+            if (getch() == 27) break;
+        } else if (table.round >= 1000) {
+            fputs("Demo made no progress within 1000 rounds.\n", stderr);
+            result = EXIT_FAILURE;
+            break;
+        }
+        table.governor = (table.governor + 1) % players;
+        table.round++;
+    }
+done:
+    free_table(&table);
+    return result;
+}
+
+static int parse_unsigned(const char *text, uint32_t *result)
+{
+    if (!text[0] || strspn(text, "0123456789") != strlen(text)) return 0;
+    errno = 0;
+    unsigned long value = strtoul(text, NULL, 10);
+    if (errno || value > UINT32_MAX) return 0;
+    *result = (uint32_t)value;
+    return 1;
+}
+
+static void usage(FILE *stream)
+{
+    fputs("Usage: ./Sanjuan [--play | --demo [--trace]] [--players 2|3|4] [--seed UINT32]\n"
+          "                 [--difficulty normal|easy|practice]\n"
+          "No mode flag opens the menu. --play starts directly. --demo runs all seats as CPU.\n", stream);
+}
+
+int main(int argc, char **argv)
+{
+    game_setting settings = {.players = 4, .seed = (uint32_t)time(NULL)};
+    int play = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+            usage(stdout);
+            return 0;
+        } else if (!strcmp(argv[i], "--demo")) {
+            settings.demo = 1;
+        } else if (!strcmp(argv[i], "--trace")) {
+            settings.trace = 1;
+        } else if (!strcmp(argv[i], "--play")) {
+            play = 1;
+        } else if (!strcmp(argv[i], "--players") && i + 1 < argc) {
+            uint32_t count;
+            if (!parse_unsigned(argv[++i], &count) || count < 2 || count > 4) goto invalid;
+            settings.players = (uint8_t)count;
+        } else if (!strcmp(argv[i], "--seed") && i + 1 < argc) {
+            if (!parse_unsigned(argv[++i], &settings.seed)) goto invalid;
+        } else if (!strcmp(argv[i], "--difficulty") && i + 1 < argc) {
+            const char *value = argv[++i];
+            if (!strcmp(value, "normal")) settings.difficulty = 0;
+            else if (!strcmp(value, "easy")) settings.difficulty = 1;
+            else if (!strcmp(value, "practice")) settings.difficulty = 2;
+            else goto invalid;
+        } else goto invalid;
+    }
+    if ((play && settings.demo) || (settings.trace && !settings.demo)) goto invalid;
+    srand(settings.seed);
+    if (settings.demo || play) {
+        printf("Seed: %u | Players: %u\n", settings.seed, (unsigned)settings.players);
+        return game(settings);
+    }
+    while (!stopped()) {
+        main_menu();
+        int key = getch();
+        if (key == EOF || key == '0') break;
+        if (key == '1' && game(settings) != EXIT_SUCCESS) return EXIT_FAILURE;
+        if (key == '2') setting(&settings);
+        if (key == '3') intro();
+    }
+    if (isatty(STDOUT_FILENO)) bye();
+    return 0;
+invalid:
+    usage(stderr);
+    return 2;
 }
